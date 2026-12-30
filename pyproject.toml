@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "outbreak-report-early-warning"
+version = "0.1.0"
+description = "Reproducible ranking and lead-time evaluation against WHO Disease Outbreak News"
+requires-python = ">=3.12"
+dependencies = ["beautifulsoup4>=4.13,<5", "httpx>=0.28,<1", "pdfplumber>=0.11,<1", "pycountry>=24.6,<27"]
+
+[project.optional-dependencies]
+models = ["scikit-learn>=1.6,<2", "lightgbm>=4.6,<5", "joblib>=1.4,<2"]
+publish = ["huggingface-hub>=0.29,<2"]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
+
+[project.scripts]
+outbreak = "outbreak.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["outbreak*"]
+
+[tool.ruff]
+line-length = 110

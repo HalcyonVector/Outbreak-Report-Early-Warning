@@ -1,0 +1,88 @@
+name: Daily outbreak watchlist data
+
+on:
+  schedule:
+    - cron: '23 8 * * *'
+  workflow_dispatch:
+    inputs:
+      refresh:
+        description: Collect today's inputs before publishing the watchlist
+        type: boolean
+        default: true
+
+concurrency:
+  group: outbreak-watchlist
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  collect:
+    if: vars.OUTBREAK_PUBLISH_PAGES == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - uses: actions/cache@v4
+        if: github.event_name == 'schedule' || inputs.refresh
+        with:
+          path: data/outbreak.sqlite3
+          key: outbreak-archive-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: outbreak-archive-v1-
+      - name: Restore the public prediction history
+        shell: bash
+        run: |
+          branch="$RUNNER_TEMP/outbreak-data"
+          git worktree add --detach "$branch"
+          if git ls-remote --exit-code --heads origin refs/heads/watchlist-data; then
+            git fetch origin refs/heads/watchlist-data
+            git -C "$branch" switch --detach FETCH_HEAD
+          else
+            status=$?
+            if [ "$status" -ne 2 ]; then exit "$status"; fi
+            git -C "$branch" switch --orphan watchlist-data
+          fi
+      - name: Refresh rankings and score mature forecasts
+        if: github.event_name == 'schedule' || inputs.refresh
+        env:
+          RELIEFWEB_APPNAME: ${{ secrets.RELIEFWEB_APPNAME }}
+          OUTBREAK_USER_AGENT: ${{ vars.OUTBREAK_USER_AGENT }}
+        run: |
+          outbreak daily --output "$RUNNER_TEMP/outbreak-data/public"
+      - name: Verify the watchlist and its index
+        run: |
+          outbreak verify-log --output "$RUNNER_TEMP/outbreak-data/public"
+          test -s "$RUNNER_TEMP/outbreak-data/public/index.json"
+      - name: Anchor predictions in the data branch
+        run: |
+          branch="$RUNNER_TEMP/outbreak-data"
+          git -C "$branch" config user.name 'github-actions[bot]'
+          git -C "$branch" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C "$branch" add -- public
+          if ! git -C "$branch" diff --cached --quiet; then
+            git -C "$branch" commit -m "Update outbreak watchlist $(date -u +%F)"
+            git push origin "$(git -C "$branch" rev-parse HEAD):refs/heads/watchlist-data"
+          fi
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: ${{ runner.temp }}/outbreak-data/public
+
+  deploy:
+    needs: collect
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v4
